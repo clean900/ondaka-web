@@ -136,9 +136,16 @@ Route::post('/convite/{token}', [\App\Domains\Utilizadores\Http\Controllers\Web\
     ->name('convite.aceitar');
 
 Route::middleware('auth')->group(function () {
-    Route::get('/2fa/desafio', [DoisFactoresController::class, 'desafio'])->name('2fa.desafio');
-    Route::post('/2fa/verificar', [DoisFactoresController::class, 'verificar'])->name('2fa.verificar');
-    Route::post('/2fa/reenviar', [DoisFactoresController::class, 'reenviar'])->name('2fa.reenviar');
+    // throttle: o /2fa/desafio envia SMS como efeito secundario de um GET e o
+    // /2fa/reenviar envia sempre que e chamado. Sem tecto de pedidos, o travao
+    // do SmsDoisFactoresService era o unico limite. As rotas de recuperacao de
+    // password ja levavam throttle:6,1 / throttle:10,1 (routes/auth.php).
+    Route::get('/2fa/desafio', [DoisFactoresController::class, 'desafio'])
+        ->middleware('throttle:6,1')->name('2fa.desafio');
+    Route::post('/2fa/verificar', [DoisFactoresController::class, 'verificar'])
+        ->middleware('throttle:10,1')->name('2fa.verificar');
+    Route::post('/2fa/reenviar', [DoisFactoresController::class, 'reenviar'])
+        ->middleware('throttle:6,1')->name('2fa.reenviar');
 
     // Perfil do user logado (acessível mesmo antes de 2FA / com must_change_password)
     Route::get('/perfil', [PerfilController::class, 'index'])->name('perfil.index');

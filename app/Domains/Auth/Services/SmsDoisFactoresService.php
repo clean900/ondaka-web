@@ -13,13 +13,20 @@ use Illuminate\Support\Facades\Log;
 
 class SmsDoisFactoresService
 {
+    /** Codigos por (utilizador, proposito) em 10 minutos. */
+    private const MAX_POR_PROPOSITO_10MIN = 3;
+
+    /** Tecto absoluto por numero de telefone numa hora, independente de conta e proposito. */
+    private const MAX_POR_NUMERO_HORA = 6;
+
     public function __construct(
         private readonly SmsService $smsService,
     ) {}
 
     /**
      * Gera código de 6 dígitos e envia por SMS.
-     * Rate limit: 3 códigos por 10 minutos.
+     * Rate limit em duas camadas: 3 códigos por (utilizador, propósito)
+     * em 10 minutos, e um tecto de 6 por número de telefone por hora.
      *
      * Se user tem empresa com feature sms_sender_id activa, consome saldo.
      * Caso contrário, envia como sistema (2FA é crítico).
@@ -35,7 +42,27 @@ class SmsDoisFactoresService
             ->where('created_at', '>=', now()->subMinutes(10))
             ->count();
 
-        if ($recentes >= 3) {
+        if ($recentes >= self::MAX_POR_PROPOSITO_10MIN) {
+            return false;
+        }
+
+        // Tecto por NUMERO, a atravessar contas e propositos. O travao acima conta
+        // por (user_id, proposito), mas quem recebe o SMS -- e quem o paga, que e o
+        // saldo da ONDAKA -- e o numero. Sem este tecto, N contas com o mesmo
+        // telefone rendem N x 3 codigos por cada 10 minutos, e cada proposito traz
+        // o seu proprio orcamento.
+        $porNumero = CodigoVerificacaoSms::where('telefone', $user->telefone)
+            ->where('created_at', '>=', now()->subHour())
+            ->count();
+
+        if ($porNumero >= self::MAX_POR_NUMERO_HORA) {
+            Log::warning('[2FA] Tecto horario por numero atingido -- envio suprimido', [
+                'user_id' => $user->id,
+                'proposito' => $proposito,
+                'codigos_ultima_hora' => $porNumero,
+                'ip' => request()->ip(),
+            ]);
+
             return false;
         }
 
